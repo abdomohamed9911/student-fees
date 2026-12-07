@@ -1,4 +1,4 @@
-# دفتر الاشتراكات (Student Fees)
+# تطبيق الدروس مس فاطمة (Student Fees)
 
 An offline Arabic (RTL) web app (PWA) that tracks students' monthly fees per group. You install it on an Android phone from Chrome.
 
