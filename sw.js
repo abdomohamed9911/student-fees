@@ -1,6 +1,6 @@
 // Service worker: يخلي التطبيق يشتغل بدون إنترنت.
 // عند أي تعديل في ملفات التطبيق: زوّد رقم الإصدار هنا عشان الموبايل ياخد النسخة الجديدة.
-const CACHE = 'daftar-v1';
+const CACHE = 'daftar-v2';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {

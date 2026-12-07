@@ -181,12 +181,26 @@ function hideSheet() {
 }
 
 let toastTimer;
-function toast(msg) {
+// action = { label, run } → يظهر زر (مثلاً «تراجع») جنب الرسالة لمدة أطول
+function toast(msg, action) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button type="button" class="toast-btn">${esc(action.label)}</button>` : '');
+  if (action) {
+    t.querySelector('.toast-btn').onclick = () => {
+      clearTimeout(toastTimer);
+      t.classList.remove('show');
+      action.run();
+    };
+  }
+  t.classList.toggle('has-action', !!action);
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 7000 : 2200);
+}
+// لو نافذة الدفع مفتوحة لنفس الطالب، حدّث محتواها
+function refreshPaySheet() {
+  const f = $('#payForm');
+  if (ui.sheet === 'pay' && f) openPay(f.dataset.s, f.dataset.g);
 }
 
 /* ================= العرض ================= */
@@ -502,11 +516,26 @@ function savePay(f) {
   const x = statusOf(f.dataset.s, g, ui.month);
   let at = f.elements.at.value ? new Date(f.elements.at.value) : new Date();
   if (isNaN(at)) at = new Date();
-  db.payments.push({
+  const p = {
     id: uid(), studentId: f.dataset.s, groupId: g.id, month: ui.month,
     amount, due: x.due, paidAt: at.toISOString(), notes: val(f, 'notes'),
-  });
-  if (save()) { toast(amount >= x.remaining ? 'تم تسجيل الدفع ✓' : `تم تسجيل دفع جزئي • الباقي ${money(x.remaining - amount)}`); closeSheet(); }
+  };
+  db.payments.push(p);
+  if (!save()) return;
+  const s = studentById(p.studentId);
+  const msg = amount >= x.remaining ? `تم تسجيل دفع ${s ? s.name : ''} ✓` : `دفع جزئي • الباقي ${money(x.remaining - amount)}`;
+  toast(msg, { label: 'تراجع', run: () => undoPay(p.id) });
+  closeSheet();
+}
+// تراجع عن دفعة اتسجلت بالغلط
+function undoPay(id) {
+  const n = db.payments.length;
+  db.payments = db.payments.filter(x => x.id !== id);
+  if (db.payments.length === n) return;
+  save();
+  render();
+  refreshPaySheet();
+  toast('تم إلغاء الدفعة');
 }
 function delPay(id) {
   const p = db.payments.find(x => x.id === id);
@@ -514,8 +543,15 @@ function delPay(id) {
   if (!confirm(`حذف دفعة ${money(p.amount)} (${fmtDT(p.paidAt)})؟`)) return;
   db.payments = db.payments.filter(x => x.id !== id);
   save();
-  toast('تم حذف الدفعة');
-  if (ui.sheet === 'pay') openPay(p.studentId, p.groupId);
+  toast('تم حذف الدفعة', {
+    label: 'تراجع',
+    run: () => {
+      if (!db.payments.some(x => x.id === p.id)) db.payments.push(p);
+      save(); render(); refreshPaySheet();
+      toast('تم استرجاع الدفعة ✓');
+    },
+  });
+  refreshPaySheet();
   render();
 }
 
