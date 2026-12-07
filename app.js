@@ -79,13 +79,13 @@ const paymentsFor = (sid, gid, m) => db.payments
   .filter(p => p.studentId === sid && p.groupId === gid && p.month === m)
   .sort((a, b) => a.paidAt.localeCompare(b.paidAt));
 
-// الطالب يظهر في شهر معين لو كان عضواً من هذا الشهر أو قبله، أو لو له دفعة مسجلة فيه
+// أعضاء المجموعة يظهرون في كل الشهور، ومن أُزيل منها يظهر في الشهور التي له فيها دفعات
 function inRoster(sid, g, m) {
-  return g.members.some(x => x.sid === sid && (x.since || '') <= m)
+  return g.members.some(x => x.sid === sid)
     || db.payments.some(p => p.studentId === sid && p.groupId === g.id && p.month === m);
 }
 function rosterFor(g, m) {
-  const ids = new Set(g.members.filter(x => (x.since || '') <= m).map(x => x.sid));
+  const ids = new Set(g.members.map(x => x.sid));
   for (const p of db.payments) if (p.groupId === g.id && p.month === m) ids.add(p.studentId);
   return [...ids].map(studentById).filter(Boolean).sort(byName);
 }
@@ -391,6 +391,7 @@ function renderStudent(s) {
         const g = groupById(p.groupId);
         return `<div class="pitem"><div class="grow"><b>${money(p.amount)}</b> <span class="meta">• ${esc(g ? g.name : 'مجموعة محذوفة')} • ${fmtDT(p.paidAt)}</span>
           ${p.notes ? `<div class="note" style="white-space:normal">${esc(p.notes)}</div>` : ''}</div>
+          <button class="icon-btn" data-a="editPay" data-id="${p.id}" aria-label="تعديل شهر الدفعة">${I.edit}</button>
           <button class="icon-btn danger" data-a="delPay" data-id="${p.id}" aria-label="حذف الدفعة">${I.trash}</button></div>`;
       }).join('') + '</div>').join('') + '</div>';
   }
@@ -486,6 +487,7 @@ function openPay(sid, gid) {
   const x = statusOf(sid, g, ui.month);
   const list = x.ps.map(p => `<div class="pitem"><div class="grow"><b>${money(p.amount)}</b> <span class="meta">• ${fmtDT(p.paidAt)}</span>
       ${p.notes ? `<div class="note" style="white-space:normal">${esc(p.notes)}</div>` : ''}</div>
+      <button class="icon-btn" type="button" data-a="editPay" data-id="${p.id}" aria-label="تعديل شهر الدفعة">${I.edit}</button>
       <button class="icon-btn danger" type="button" data-a="delPay" data-id="${p.id}" aria-label="حذف الدفعة">${I.trash}</button></div>`).join('');
   openSheet('pay', `
     <h2>${esc(s.name)}</h2>
@@ -536,6 +538,46 @@ function undoPay(id) {
   render();
   refreshPaySheet();
   toast('تم إلغاء الدفعة');
+}
+// نقل دفعة اتسجلت على شهر غلط إلى الشهر الصحيح
+function openEditPay(id) {
+  const p = db.payments.find(x => x.id === id);
+  if (!p) return;
+  const s = studentById(p.studentId), g = groupById(p.groupId);
+  const months = Array.from({ length: 37 }, (_, i) => addMonths(p.month, i - 24));
+  openSheet('editPay', `
+    <h2>تعديل شهر الدفعة</h2>
+    <div class="meta">${esc(s ? s.name : '')} • ${esc(g ? g.name : '')} • ${money(p.amount)} • ${fmtDT(p.paidAt)}</div>
+    <form id="editPayForm" data-id="${p.id}">
+      <label class="f" for="eMonth">الدفعة عن شهر</label>
+      <select class="in" id="eMonth" name="month">${months.map(m =>
+        `<option value="${m}" ${m === p.month ? 'selected' : ''}>${monthLabel(m)}</option>`).join('')}</select>
+      <div class="actions"><button class="btn primary" type="submit">${I.check} حفظ</button>
+        <button class="btn ghost" type="button" data-a="close">إلغاء</button></div>
+    </form>`);
+}
+function saveEditPay(f) {
+  const p = db.payments.find(x => x.id === f.dataset.id);
+  const month = val(f, 'month');
+  if (!p || !month || month === p.month) { closeSheet(); return; }
+  const old = { month: p.month, due: p.due };
+  const g = groupById(p.groupId);
+  // لو الشهر الجديد فيه دفعات، نستخدم نفس قيمة الاشتراك المحفوظة معها
+  const target = g && statusOf(p.studentId, g, month);
+  if (target && target.ps.length) p.due = target.due;
+  p.month = month;
+  if (!save()) return;
+  toast(`تم نقل الدفعة إلى ${monthLabel(month)} ✓`, {
+    label: 'تراجع',
+    run: () => {
+      const cur = db.payments.find(x => x.id === p.id);
+      if (!cur) return;
+      Object.assign(cur, old);
+      save(); render(); refreshPaySheet();
+      toast('تم التراجع ✓');
+    },
+  });
+  closeSheet();
 }
 function delPay(id) {
   const p = db.payments.find(x => x.id === id);
@@ -602,7 +644,7 @@ function openAddMembers(gid) {
   const others = db.students.filter(s => !inGroup.has(s.id)).sort(byName);
   openSheet('members', `
     <h2>إضافة طلاب</h2>
-    <div class="meta">${esc(g.name)} • من شهر ${monthLabel(ui.month)}</div>
+    <div class="meta">${esc(g.name)}</div>
     <form id="quickAdd" data-g="${gid}" autocomplete="off">
       <label class="f" for="qaName">طالب جديد</label>
       <div class="row-in"><input class="in" id="qaName" name="nm" placeholder="اسم الطالب" enterkeyhint="send">
@@ -835,6 +877,7 @@ document.addEventListener('click', e => {
     case 'editStudent': openStudentForm(id); break;
     case 'delStudent': delStudent(id); break;
     case 'pay': openPay(t.dataset.s, t.dataset.g); break;
+    case 'editPay': openEditPay(id); break;
     case 'delPay': delPay(id); break;
     case 'wa': {
       const s = studentById(t.dataset.s), g = groupById(t.dataset.g);
@@ -857,7 +900,7 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   if (ui.closing) return;
   const f = e.target;
-  ({ payForm: savePay, groupForm: saveGroup, studentForm: saveStudent, quickAdd, pickForm: pickAdd, settingsForm: saveSettings })[f.id]?.(f);
+  ({ payForm: savePay, editPayForm: saveEditPay, groupForm: saveGroup, studentForm: saveStudent, quickAdd, pickForm: pickAdd, settingsForm: saveSettings })[f.id]?.(f);
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'studentSearch') { ui.q = e.target.value; filterRows('#studentList .srow', ui.q); }
